@@ -36,7 +36,8 @@ class InsightsScreen extends StatelessWidget {
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Analisis & Anggaran', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
               const SizedBox(height: 4),
-              Text('Periode aktif: ${controller.budgetPeriodLabel}', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              Text('Periode aktif: ${controller.budgetPeriodLabel}',
+                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
             ])),
             const SizedBox(width: 8),
             FilledButton.tonalIcon(
@@ -48,29 +49,43 @@ class InsightsScreen extends StatelessWidget {
           const SizedBox(height: 14),
           SoftCard(
             onTap: () => _showPeriodDialog(context),
-            child: Row(children: [
-              const IconBubble(icon: Icons.date_range_rounded, color: AppColors.gold, size: 42),
-              const SizedBox(width: 12),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  const Text('Periode Anggaran', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(color: AppColors.gold.withValues(alpha: .16), borderRadius: BorderRadius.circular(20)),
-                    child: Text(
-                      remainingDays > 0 ? 'Sisa $remainingDays hari' : 'Berakhir',
-                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.gold),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const IconBubble(icon: Icons.date_range_rounded, color: AppColors.gold, size: 42),
+                const SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    const Text('Periode Anggaran', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(color: AppColors.gold.withValues(alpha: .16), borderRadius: BorderRadius.circular(20)),
+                      child: Text(
+                        remainingDays > 0 ? 'Sisa $remainingDays hari' : 'Berakhir',
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.gold),
+                      ),
                     ),
-                  ),
-                ]),
-                const SizedBox(height: 4),
-                Text(controller.budgetPeriodLabel, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
-                const SizedBox(height: 2),
-                Text('Berikutnya otomatis: ${controller.nextBudgetPeriodLabel}',
+                  ]),
+                  const SizedBox(height: 4),
+                  Text(controller.budgetPeriodLabel, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                  const SizedBox(height: 2),
+                  Text('Berikutnya otomatis: ${controller.nextBudgetPeriodLabel}',
+                      style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                ])),
+                const Icon(Icons.edit_calendar_rounded, color: AppColors.gold),
+              ]),
+              const SizedBox(height: 10),
+              const Divider(height: 1),
+              const SizedBox(height: 8),
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                Text('Atur tanggal / tujuan tabungan',
                     style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-              ])),
-              const Icon(Icons.edit_calendar_rounded, color: AppColors.gold),
+                TextButton.icon(
+                  onPressed: () => _confirmClosePeriodNow(context),
+                  icon: const Icon(Icons.task_alt_rounded, size: 16),
+                  label: const Text('Evaluasi & Tutup Periode', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                ),
+              ]),
             ]),
           ),
           const SizedBox(height: 14),
@@ -110,7 +125,9 @@ class InsightsScreen extends StatelessWidget {
               Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                 Text('Terpakai: ${rupiah(totalSpent)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                 Text(
-                  totalRemaining >= 0 ? 'Sisa: ${rupiah(totalRemaining)}' : 'Over: ${rupiah(totalSpent - totalLimit)}',
+                  totalRemaining >= 0
+                      ? 'Sisa (calon tabungan): ${rupiah(totalRemaining)}'
+                      : 'Minus: ${rupiah(totalSpent - totalLimit)}',
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: totalRemaining >= 0 ? AppColors.income : AppColors.expense),
                 ),
               ]),
@@ -128,7 +145,7 @@ class InsightsScreen extends StatelessWidget {
               const SizedBox(height: 8),
               const Text('Belum ada anggaran pada periode ini', style: TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 4),
-              Text('Atur batas pengeluaran per kategori sesuai jadwal gajian atau siklusmu.',
+              Text('Atur batas pengeluaran per kategori. Jika surplus akan otomatis masuk tabungan, jika minus akan dicatat sebagai evaluasi.',
                   textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
               const SizedBox(height: 12),
               FilledButton.icon(onPressed: () => _showBudgetForm(context), icon: const Icon(Icons.add), label: const Text('Buat Anggaran')),
@@ -150,6 +167,20 @@ class InsightsScreen extends StatelessWidget {
                 },
               ),
             )),
+          if (controller.periodEvaluations.isNotEmpty) ...[
+            const SizedBox(height: 22),
+            const SectionHeader('Evaluasi & Sisa Tabungan Periode'),
+            ...controller.periodEvaluations.map((evalItem) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _EvaluationCard(
+                item: evalItem,
+                onDelete: () async {
+                  await controller.db.deletePeriodEvaluation(evalItem['id'] as String);
+                  await controller.refresh();
+                },
+              ),
+            )),
+          ],
           const SizedBox(height: 22),
           SectionHeader('Pengeluaran per Kategori'),
           if (categories.isEmpty)
@@ -169,7 +200,8 @@ class InsightsScreen extends StatelessWidget {
               const SizedBox(height: 8),
               const Text('Belum ada target tabungan', style: TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 4),
-              Text('Buat tujuan seperti dana darurat atau beli laptop.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              Text('Sisa anggaran tiap akhir periode juga dapat otomatis dialokasikan ke sini.',
+                  textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
               const SizedBox(height: 12),
               FilledButton.icon(onPressed: () => _showGoalForm(context), icon: const Icon(Icons.add), label: const Text('Buat Target')),
             ]))
@@ -187,9 +219,46 @@ class InsightsScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _confirmClosePeriodNow(BuildContext context) async {
+    final totalLimit = controller.totalBudgetLimit;
+    final totalSpent = controller.totalBudgetSpent;
+    final diff = totalLimit - totalSpent;
+
+    String preview;
+    if (controller.budgets.isEmpty) {
+      preview = 'Belum ada anggaran di periode ini. Periode akan langsung digeser ke ${controller.nextBudgetPeriodLabel}.';
+    } else if (diff > 0) {
+      preview = 'Sisa anggaran sebesar ${rupiah(diff)} akan otomatis ditambahkan ke Target Tabungan, lalu periode bergeser ke ${controller.nextBudgetPeriodLabel}.';
+    } else if (diff == 0) {
+      preview = 'Pengeluaran pas sesuai batas ${rupiah(totalLimit)}. Catatan evaluasi akan disimpan dan periode bergeser ke ${controller.nextBudgetPeriodLabel}.';
+    } else {
+      preview = 'Anggaran minus ${rupiah(-diff)} akan dicatat sebagai bahan evaluasi, lalu periode bergeser ke ${controller.nextBudgetPeriodLabel}.';
+    }
+
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Tutup & Evaluasi Periode?', style: TextStyle(fontWeight: FontWeight.w900)),
+        content: Text(preview),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Proses Sekarang')),
+        ],
+      ),
+    );
+
+    if (accepted == true) {
+      final summaryMsg = await controller.closeCurrentPeriodNow();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(summaryMsg)));
+      }
+    }
+  }
+
   Future<void> _showPeriodDialog(BuildContext context) async {
     DateTime start = controller.budgetPeriodStart;
     DateTime end = controller.budgetPeriodEnd;
+    String selectedGoalId = controller.surplusGoalId ?? '';
 
     DateTime oneMonthFrom(DateTime s) {
       final base = DateTime(s.year, s.month + 1, 1);
@@ -201,9 +270,9 @@ class InsightsScreen extends StatelessWidget {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setLocal) {
-          final (nextStart, nextEnd) = AppController.advanceOnePeriod(start, end);
+          final next = AppController.advanceOnePeriod(start, end);
           return AlertDialog(
-            title: const Text('Atur Periode Anggaran', style: TextStyle(fontWeight: FontWeight.w900)),
+            title: const Text('Atur Periode & Tabungan', style: TextStyle(fontWeight: FontWeight.w900)),
             content: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('Pilih tanggal mulai dan selesai. Saat periode selesai, anggaran otomatis pindah ke siklus berikutnya.',
@@ -247,7 +316,7 @@ class InsightsScreen extends StatelessWidget {
                   icon: const Icon(Icons.event_busy_rounded),
                   label: Text('Selesai: ${AppController.formatShortDate(end)}'),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Wrap(spacing: 8, runSpacing: 6, children: [
                   ActionChip(
                     label: const Text('+1 Bulan dari Mulai', style: TextStyle(fontSize: 11)),
@@ -262,6 +331,20 @@ class InsightsScreen extends StatelessWidget {
                     }),
                   ),
                 ]),
+                const SizedBox(height: 14),
+                const Text('Jika Anggaran Lebih (Surplus), Masukkan ke:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                  value: controller.goals.any((g) => g['id'] == selectedGoalId) ? selectedGoalId : '',
+                  decoration: const InputDecoration(labelText: 'Target Tabungan Tujuan'),
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('Otomatis (Tabungan Sisa Anggaran)')),
+                    ...controller.goals.map(
+                      (g) => DropdownMenuItem(value: g['id'] as String, child: Text(g['name'] as String)),
+                    ),
+                  ],
+                  onChanged: (v) => setLocal(() => selectedGoalId = v ?? ''),
+                ),
                 const SizedBox(height: 12),
                 Container(
                   width: double.infinity,
@@ -273,7 +356,7 @@ class InsightsScreen extends StatelessWidget {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('Durasi: ${end.difference(start).inDays + 1} hari', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 3),
-                    Text('Otomatis berikutnya: ${AppController.formatPeriodRange(nextStart, nextEnd)}',
+                    Text('Otomatis berikutnya: ${AppController.formatPeriodRange(next.start, next.end)}',
                         style: const TextStyle(fontSize: 11)),
                   ]),
                 ),
@@ -283,10 +366,11 @@ class InsightsScreen extends StatelessWidget {
               TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Batal')),
               FilledButton(
                 onPressed: () async {
+                  await controller.setSurplusGoalId(selectedGoalId.isEmpty ? null : selectedGoalId);
                   await controller.setBudgetPeriod(start, end);
                   if (dialogContext.mounted) Navigator.pop(dialogContext);
                 },
-                child: const Text('Simpan Periode'),
+                child: const Text('Simpan'),
               ),
             ],
           );
@@ -454,10 +538,10 @@ class InsightsScreen extends StatelessWidget {
       doc.addPage(
         pw.MultiPage(
           pageFormat: PdfPageFormat.a4,
-          margin: const pw.EdgeInsets.all(28),
+          margin: pw.EdgeInsets.all(28),
           build: (pwContext) => [
             pw.Container(
-              padding: const pw.EdgeInsets.all(14),
+              padding: pw.EdgeInsets.all(14),
               decoration: pw.BoxDecoration(
                 color: PdfColor.fromHex('#14243A'),
                 borderRadius: pw.BorderRadius.circular(8),
@@ -470,10 +554,10 @@ class InsightsScreen extends StatelessWidget {
                         style: pw.TextStyle(color: PdfColors.white, fontSize: 15, fontWeight: pw.FontWeight.bold)),
                     pw.SizedBox(height: 4),
                     pw.Text('Pengguna: ${controller.userName}  |  Periode: ${controller.budgetPeriodLabel}',
-                        style: const pw.TextStyle(color: PdfColors.grey300, fontSize: 10)),
+                        style: pw.TextStyle(color: PdfColors.grey300, fontSize: 10)),
                   ]),
                   pw.Text('Dicetak: ${AppController.formatShortDate(DateTime.now())}',
-                      style: const pw.TextStyle(color: PdfColors.grey300, fontSize: 9)),
+                      style: pw.TextStyle(color: PdfColors.grey300, fontSize: 9)),
                 ],
               ),
             ),
@@ -493,18 +577,18 @@ class InsightsScreen extends StatelessWidget {
                 style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
             pw.SizedBox(height: 6),
             if (controller.budgets.isEmpty)
-              pw.Text('Belum ada batas anggaran yang diatur pada periode ini.', style: const pw.TextStyle(fontSize: 10))
+              pw.Text('Belum ada batas anggaran yang diatur pada periode ini.', style: pw.TextStyle(fontSize: 10))
             else
               pw.Table(
                 border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
                 children: [
-                  _pdfRow(['Kategori', 'Batas Anggaran', 'Terpakai', 'Sisa / Selisih', 'Status'], header: true),
+                  _pdfRow(['Kategori', 'Batas Anggaran', 'Terpakai', 'Sisa / Minus', 'Status'], header: true),
                   ...controller.budgets.map((b) {
                     final limit = (b['amount'] as num).toInt();
                     final spent = (b['spent'] as num?)?.toInt() ?? 0;
                     final diff = limit - spent;
                     final pct = limit > 0 ? ((spent / limit) * 100).toStringAsFixed(0) : '0';
-                    final status = diff < 0 ? 'Melebihi ($pct%)' : 'Aman ($pct%)';
+                    final status = diff < 0 ? 'Minus ($pct%)' : 'Aman ($pct%)';
                     return _pdfRow([
                       '${b['category_name'] ?? 'Kategori'}',
                       rupiah(limit),
@@ -518,16 +602,36 @@ class InsightsScreen extends StatelessWidget {
                     rupiah(totalLimit),
                     rupiah(totalSpent),
                     totalRemaining >= 0 ? rupiah(totalRemaining) : '-${rupiah(totalSpent - totalLimit)}',
-                    totalRemaining >= 0 ? 'Terkendali' : 'Melebihi Batas',
+                    totalRemaining >= 0 ? 'Surplus -> Tabungan' : 'Minus (Evaluasi)',
                   ], header: true),
                 ],
               ),
+            if (controller.periodEvaluations.isNotEmpty) ...[
+              pw.SizedBox(height: 16),
+              pw.Text('3. Riwayat Evaluasi & Sisa Tabungan Periode Sebelumnya',
+                  style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+              pw.SizedBox(height: 6),
+              pw.Table(
+                border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
+                children: [
+                  _pdfRow(['Periode', 'Batas', 'Terpakai', 'Hasil & Catatan Evaluasi'], header: true),
+                  ...controller.periodEvaluations.map((ev) {
+                    return _pdfRow([
+                      '${ev['period_label'] ?? '-'}',
+                      rupiah((ev['total_limit'] as num?)?.toInt() ?? 0),
+                      rupiah((ev['total_spent'] as num?)?.toInt() ?? 0),
+                      '${ev['evaluation_note'] ?? '-'}',
+                    ]);
+                  }),
+                ],
+              ),
+            ],
             pw.SizedBox(height: 16),
-            pw.Text('3. Rincian Transaksi Periode Ini (${txns.length} transaksi)',
+            pw.Text('${controller.periodEvaluations.isNotEmpty ? '4' : '3'}. Rincian Transaksi Periode Ini (${txns.length} transaksi)',
                 style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
             pw.SizedBox(height: 6),
             if (txns.isEmpty)
-              pw.Text('Belum ada transaksi pada rentang tanggal periode ini.', style: const pw.TextStyle(fontSize: 10))
+              pw.Text('Belum ada transaksi pada rentang tanggal periode ini.', style: pw.TextStyle(fontSize: 10))
             else
               pw.Table(
                 border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
@@ -579,10 +683,10 @@ class InsightsScreen extends StatelessWidget {
 
   pw.TableRow _pdfRow(List<String> cells, {bool header = false}) {
     return pw.TableRow(
-      decoration: header ? const pw.BoxDecoration(color: PdfColors.grey200) : null,
+      decoration: header ? pw.BoxDecoration(color: PdfColors.grey200) : null,
       children: cells
           .map((text) => pw.Padding(
-                padding: const pw.EdgeInsets.all(6),
+                padding: pw.EdgeInsets.all(6),
                 child: pw.Text(
                   text,
                   style: pw.TextStyle(
@@ -726,12 +830,70 @@ class _BudgetCard extends StatelessWidget {
         const SizedBox(height: 7),
         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           Text(
-            over ? 'Melebihi anggaran ${rupiah(spent - limit)}' : 'Sisa ${rupiah(remaining)}',
+            over ? 'Minus ${rupiah(spent - limit)}' : 'Sisa ${rupiah(remaining)}',
             style: TextStyle(fontSize: 11, color: over ? AppColors.expense : AppColors.income, fontWeight: FontWeight.w700),
           ),
           if (!over && remainingDays > 0)
             Text('~${rupiah(dailySafe)}/hari', style: TextStyle(fontSize: 10.5, color: Theme.of(context).colorScheme.onSurfaceVariant)),
         ]),
+      ]),
+    );
+  }
+}
+
+class _EvaluationCard extends StatelessWidget {
+  const _EvaluationCard({required this.item, required this.onDelete});
+  final Map<String, Object?> item;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final diff = (item['diff_amount'] as num?)?.toInt() ?? 0;
+    final savedToGoal = (item['saved_to_goal'] as num?)?.toInt() ?? 0;
+    final isSurplus = diff > 0;
+    final isDeficit = diff < 0;
+    final accent = isSurplus ? AppColors.income : (isDeficit ? AppColors.expense : AppColors.gold);
+
+    return SoftCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          IconBubble(
+            icon: isSurplus ? Icons.savings_rounded : (isDeficit ? Icons.warning_amber_rounded : Icons.check_circle_outline_rounded),
+            color: accent,
+            size: 38,
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(item['period_label'] as String? ?? 'Periode', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+            const SizedBox(height: 2),
+            Text(
+              isSurplus
+                  ? 'Surplus +${rupiah(diff)} -> Tabungan'
+                  : (isDeficit ? 'Minus -${rupiah(-diff)} (Perlu Evaluasi)' : 'Pas Sesuai Batas'),
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: accent),
+            ),
+          ])),
+          PopupMenuButton<String>(
+            onSelected: (_) => onDelete(),
+            itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('Hapus Catatan'))],
+          ),
+        ]),
+        const SizedBox(height: 10),
+        Text(
+          item['evaluation_note'] as String? ?? '',
+          style: TextStyle(fontSize: 11.5, height: 1.4, color: Theme.of(context).colorScheme.onSurface),
+        ),
+        if (savedToGoal > 0) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(color: AppColors.income.withValues(alpha: .12), borderRadius: BorderRadius.circular(10)),
+            child: Text(
+              '+${rupiah(savedToGoal)} masuk ke "${item['goal_name'] ?? 'Tabungan Sisa Anggaran'}"',
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.income),
+            ),
+          ),
+        ],
       ]),
     );
   }
