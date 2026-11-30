@@ -1,7 +1,14 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/formatters.dart';
 import 'data/database_service.dart';
+
+class DateRangePeriod {
+  const DateRangePeriod(this.start, this.end);
+  final DateTime start;
+  final DateTime end;
+}
 
 class AppController extends ChangeNotifier {
   AppController(this.db);
@@ -15,6 +22,7 @@ class AppController extends ChangeNotifier {
 
   DateTime budgetPeriodStart = DateTime(DateTime.now().year, DateTime.now().month, 1);
   DateTime budgetPeriodEnd = DateTime(DateTime.now().year, DateTime.now().month + 1, 0);
+  String? surplusGoalId;
 
   List> wallets = [];
   List> transactions = [];
@@ -22,6 +30,7 @@ class AppController extends ChangeNotifier {
   List> expenseCategories = [];
   List> budgets = [];
   List> goals = [];
+  List> periodEvaluations = [];
   List> expenseByCategory = [];
   Map<String, int> summary = {'income': 0, 'expense': 0, 'net': 0};
 
@@ -30,10 +39,10 @@ class AppController extends ChangeNotifier {
   String get budgetPeriodKey => periodKeyFor(budgetPeriodStart, budgetPeriodEnd);
   String get budgetPeriodLabel => formatPeriodRange(budgetPeriodStart, budgetPeriodEnd);
 
-  (DateTime, DateTime) get nextBudgetPeriod => advanceOnePeriod(budgetPeriodStart, budgetPeriodEnd);
+  DateRangePeriod get nextBudgetPeriod => advanceOnePeriod(budgetPeriodStart, budgetPeriodEnd);
   String get nextBudgetPeriodLabel {
-    final (nextStart, nextEnd) = nextBudgetPeriod;
-    return formatPeriodRange(nextStart, nextEnd);
+    final next = nextBudgetPeriod;
+    return formatPeriodRange(next.start, next.end);
   }
 
   int get budgetPeriodTotalDays => budgetPeriodEnd.difference(budgetPeriodStart).inDays + 1;
@@ -65,7 +74,7 @@ class AppController extends ChangeNotifier {
 
   static int _daysInMonth(int year, int month) => DateTime(year, month + 1, 0).day;
 
-  static (DateTime, DateTime) advanceOnePeriod(DateTime start, DateTime end) {
+  static DateRangePeriod advanceOnePeriod(DateTime start, DateTime end) {
     final s = DateTime(start.year, start.month, start.day);
     final e = DateTime(end.year, end.month, end.day);
     final span = e.difference(s).inDays + 1;
@@ -75,7 +84,7 @@ class AppController extends ChangeNotifier {
     if (isFullCalendarMonth) {
       final nextStart = DateTime(s.year, s.month + 1, 1);
       final nextEnd = DateTime(nextStart.year, nextStart.month + 1, 0);
-      return (nextStart, nextEnd);
+      return DateRangePeriod(nextStart, nextEnd);
     }
 
     if (span >= 27 && span <= 32) {
@@ -86,17 +95,97 @@ class AppController extends ChangeNotifier {
       final nextEndBase = DateTime(e.year, e.month + 1, 1);
       final maxEndDay = _daysInMonth(nextEndBase.year, nextEndBase.month);
       final nextEnd = DateTime(nextEndBase.year, nextEndBase.month, e.day > maxEndDay ? maxEndDay : e.day);
-      return (nextStart, nextEnd);
+      return DateRangePeriod(nextStart, nextEnd);
     }
 
     final nextStart = e.add(const Duration(days: 1));
     final nextEnd = nextStart.add(Duration(days: span - 1));
-    return (nextStart, nextEnd);
+    return DateRangePeriod(nextStart, nextEnd);
   }
+
+  Future<String> _settleCompletedPeriod(DateTime start, DateTime end, SharedPreferencesAsync prefs) async {
+    final key = periodKeyFor(start, end);
+    final label = formatPeriodRange(start, end);
+    final settledPrefKey = 'settled_period_$key';
+    final alreadySettled = await prefs.getBool(settledPrefKey) ?? false;
+    if (alreadySettled) {
+      return 'Periode $label sudah dievaluasi sebelumnya.';
+    }
+
+    final periodBudgets = await db.getBudgetsForRange(periodKey: key, start: start, end: end);
+    if (periodBudgets.isEmpty) {
+      await prefs.setBool(settledKeySafe(key), true);
+      return 'Periode $label selesai (belum ada anggaran yang diatur).';
+    }
+
+    var totalLimit = 0;
+    var totalSpent = 0;
+    final overItems = <String>[];
+
+    for (final b in periodBudgets) {
+      final limit = (b['amount'] as num?)?.toInt() ?? 0;
+      final spent = (b['spent'] as num?)?.toInt() ?? 0;
+      final catName = b['category_name'] as String? ?? 'Kategori';
+      totalLimit += limit;
+      totalSpent += spent;
+      if (spent > limit) {
+        overItems.add('$catName (lebih ${rupiah(spent - limit)})');
+      }
+    }
+
+    final diff = totalLimit - totalSpent;
+    var savedToGoal = 0;
+    String? goalName;
+    String evaluationNote;
+
+    if (diff > 0) {
+      savedToGoal = diff;
+      goalName = await db.addSurplusToSavingsGoal(
+        surplusAmount: diff,
+        preferredGoalId: surplusGoalId,
+      );
+      if (overItems.isEmpty) {
+        evaluationNote =
+            'Surplus ${rupiah(diff)} dari batas ${rupiah(totalLimit)}. Sisa anggaran otomatis masuk ke tabungan "$goalName".';
+      } else {
+        evaluationNote =
+            'Total surplus ${rupiah(diff)} masuk ke tabungan "$goalName", namun kategori berikut melewati batas: ${overItems.join(', ')}.';
+      }
+    } else if (diff == 0) {
+      evaluationNote = overItems.isEmpty
+          ? 'Pengeluaran tepat sesuai batas anggaran ${rupiah(totalLimit)}.'
+          : 'Total pengeluaran pas ${rupiah(totalLimit)}, namun ada kategori yang melebihi batas: ${overItems.join(', ')}.';
+    } else {
+      final deficit = -diff;
+      final detailOver = overItems.isEmpty
+          ? 'Total pengeluaran melebihi anggaran.'
+          : 'Kategori yang membengkak: ${overItems.join(', ')}.';
+      evaluationNote =
+          'Anggaran minus ${rupiah(deficit)} (terpakai ${rupiah(totalSpent)} dari ${rupiah(totalLimit)}). $detailOver Evaluasi: kurangi pos boros atau sesuaikan batas periode berikutnya.';
+    }
+
+    await db.addPeriodEvaluation(
+      periodKey: key,
+      periodLabel: label,
+      totalLimit: totalLimit,
+      totalSpent: totalSpent,
+      diffAmount: diff,
+      savedToGoal: savedToGoal,
+      goalName: goalName,
+      overCategories: overItems.isEmpty ? null : overItems.join(', '),
+      evaluationNote: evaluationNote,
+    );
+
+    await prefs.setBool(settledKeySafe(key), true);
+    return evaluationNote;
+  }
+
+  static String settledKeySafe(String periodKey) => 'settled_period_$periodKey';
 
   Future<void> _syncBudgetPeriod(SharedPreferencesAsync prefs) async {
     final startStr = await prefs.getString('budget_period_start');
     final endStr = await prefs.getString('budget_period_end');
+    surplusGoalId = await prefs.getString('surplus_goal_id');
 
     DateTime start;
     DateTime end;
@@ -124,12 +213,13 @@ class AppController extends ChangeNotifier {
     var rolledOver = false;
 
     while (today.isAfter(end)) {
+      await _settleCompletedPeriod(start, end, prefs);
       final oldKey = periodKeyFor(start, end);
-      final (nextStart, nextEnd) = advanceOnePeriod(start, end);
-      final newKey = periodKeyFor(nextStart, nextEnd);
+      final next = advanceOnePeriod(start, end);
+      final newKey = periodKeyFor(next.start, next.end);
       await db.copyBudgetsIfEmpty(fromPeriodKey: oldKey, toPeriodKey: newKey);
-      start = nextStart;
-      end = nextEnd;
+      start = next.start;
+      end = next.end;
       rolledOver = true;
     }
 
@@ -140,6 +230,25 @@ class AppController extends ChangeNotifier {
       await prefs.setString('budget_period_start', start.toIso8601String());
       await prefs.setString('budget_period_end', end.toIso8601String());
     }
+  }
+
+  Future<String> closeCurrentPeriodNow() async {
+    final prefs = SharedPreferencesAsync();
+    final oldStart = budgetPeriodStart;
+    final oldEnd = budgetPeriodEnd;
+    final oldKey = periodKeyFor(oldStart, oldEnd);
+
+    final resultMessage = await _settleCompletedPeriod(oldStart, oldEnd, prefs);
+    final next = advanceOnePeriod(oldStart, oldEnd);
+    final newKey = periodKeyFor(next.start, next.end);
+    await db.copyBudgetsIfEmpty(fromPeriodKey: oldKey, toPeriodKey: newKey);
+
+    budgetPeriodStart = next.start;
+    budgetPeriodEnd = next.end;
+    await prefs.setString('budget_period_start', next.start.toIso8601String());
+    await prefs.setString('budget_period_end', next.end.toIso8601String());
+    await refresh();
+    return resultMessage;
   }
 
   Future<void> setBudgetPeriod(DateTime start, DateTime end) async {
@@ -158,6 +267,17 @@ class AppController extends ChangeNotifier {
     await prefs.setString('budget_period_start', normalizedStart.toIso8601String());
     await prefs.setString('budget_period_end', normalizedEnd.toIso8601String());
     await refresh();
+  }
+
+  Future<void> setSurplusGoalId(String? goalId) async {
+    surplusGoalId = (goalId == null || goalId.isEmpty) ? null : goalId;
+    final prefs = SharedPreferencesAsync();
+    if (surplusGoalId == null) {
+      await prefs.remove('surplus_goal_id');
+    } else {
+      await prefs.setString('surplus_goal_id', surplusGoalId!);
+    }
+    notifyListeners();
   }
 
   Future<void> initialize() async {
@@ -186,6 +306,7 @@ class AppController extends ChangeNotifier {
       end: budgetPeriodEnd,
     );
     goals = await db.getGoals();
+    periodEvaluations = await db.getPeriodEvaluations();
     expenseByCategory = await db.getExpenseByCategoryRange(start: budgetPeriodStart, end: budgetPeriodEnd);
     notifyListeners();
   }
