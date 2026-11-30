@@ -14,7 +14,7 @@ class DatabaseService {
     final dbPath = await getDatabasesPath();
     _database = await openDatabase(
       p.join(dbPath, 'kyywallet.db'),
-      version: 1,
+      version: 2,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE wallets (
@@ -75,12 +75,36 @@ class DatabaseService {
             created_at TEXT NOT NULL
           )
         ''');
+        await _createEvaluationsTable(db);
         await db.execute('CREATE INDEX idx_transactions_date ON transactions(transaction_date)');
         await db.execute('CREATE INDEX idx_transactions_wallet ON transactions(wallet_id)');
         await _seedCategories(db);
       },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await _createEvaluationsTable(db);
+        }
+      },
     );
     return _database!;
+  }
+
+  Future<void> _createEvaluationsTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS period_evaluations (
+        id TEXT PRIMARY KEY,
+        period_key TEXT UNIQUE,
+        period_label TEXT NOT NULL,
+        total_limit INTEGER NOT NULL,
+        total_spent INTEGER NOT NULL,
+        diff_amount INTEGER NOT NULL,
+        saved_to_goal INTEGER NOT NULL DEFAULT 0,
+        goal_name TEXT,
+        over_categories TEXT,
+        evaluation_note TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
   }
 
   Future<void> _seedCategories(DatabaseExecutor db) async {
@@ -477,6 +501,90 @@ class DatabaseService {
   Future<void> deleteGoal(String id) async {
     final db = await database;
     await db.delete('savings_goals', where: 'id=?', whereArgs: [id]);
+  }
+
+  Future<String> addSurplusToSavingsGoal({required int surplusAmount, String? preferredGoalId}) async {
+    final db = await database;
+    Map<String, Object?>? targetGoal;
+
+    if (preferredGoalId != null && preferredGoalId.isNotEmpty) {
+      final rows = await db.query('savings_goals', where: 'id=?', whereArgs: [preferredGoalId], limit: 1);
+      if (rows.isNotEmpty) targetGoal = rows.first;
+    }
+
+    if (targetGoal == null) {
+      final autoRows = await db.query(
+        'savings_goals',
+        where: 'name=?',
+        whereArgs: ['Tabungan Sisa Anggaran'],
+        limit: 1,
+      );
+      if (autoRows.isNotEmpty) targetGoal = autoRows.first;
+    }
+
+    if (targetGoal != null) {
+      final currentSaved = (targetGoal['saved_amount'] as num?)?.toInt() ?? 0;
+      final currentTarget = (targetGoal['target_amount'] as num?)?.toInt() ?? 0;
+      final nextSaved = currentSaved + surplusAmount;
+      final nextTarget = nextSaved > currentTarget ? nextSaved : currentTarget;
+      await db.update(
+        'savings_goals',
+        {'saved_amount': nextSaved, 'target_amount': nextTarget},
+        where: 'id=?',
+        whereArgs: [targetGoal['id']],
+      );
+      return targetGoal['name'] as String? ?? 'Tabungan Sisa Anggaran';
+    }
+
+    const defaultName = 'Tabungan Sisa Anggaran';
+    await db.insert('savings_goals', {
+      'id': _id(),
+      'name': defaultName,
+      'target_amount': surplusAmount > 1000000 ? surplusAmount : 1000000,
+      'saved_amount': surplusAmount,
+      'deadline': null,
+      'created_at': _now(),
+    });
+    return defaultName;
+  }
+
+  Future<void> addPeriodEvaluation({
+    required String periodKey,
+    required String periodLabel,
+    required int totalLimit,
+    required int totalSpent,
+    required int diffAmount,
+    required int savedToGoal,
+    String? goalName,
+    String? overCategories,
+    required String evaluationNote,
+  }) async {
+    final db = await database;
+    await _createEvaluationsTable(db);
+    await db.insert('period_evaluations', {
+      'id': _id(),
+      'period_key': periodKey,
+      'period_label': periodLabel,
+      'total_limit': totalLimit,
+      'total_spent': totalSpent,
+      'diff_amount': diffAmount,
+      'saved_to_goal': savedToGoal,
+      'goal_name': goalName,
+      'over_categories': overCategories,
+      'evaluation_note': evaluationNote,
+      'created_at': _now(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<List>> getPeriodEvaluations() async {
+    final db = await database;
+    await _createEvaluationsTable(db);
+    return db.query('period_evaluations', orderBy: 'created_at DESC');
+  }
+
+  Future<void> deletePeriodEvaluation(String id) async {
+    final db = await database;
+    await db.delete('period_evaluations', where: 'id=?', whereArgs: [id]);
   }
 
   Future> exportBackup() async {
