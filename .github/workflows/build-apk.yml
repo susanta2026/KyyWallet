@@ -1,0 +1,71 @@
+name: Build KyyWallet APK
+
+on:
+  workflow_dispatch:          # tombol "Run workflow" (manual)
+  push:
+    branches: [main, master]  # otomatis jalan setiap upload/commit ke branch utama
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Locate Flutter project
+        id: proj
+        run: |
+          PUBSPEC="$(find . -maxdepth 2 -name pubspec.yaml -not -path './.git/*' | head -n 1)"
+          if [ -z "$PUBSPEC" ]; then
+            echo "pubspec.yaml tidak ditemukan. Pastikan isi folder kyywallet_project ikut ter-upload."
+            exit 1
+          fi
+          echo "dir=$(dirname "$PUBSPEC")" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Generate Android platform folder
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: bash tool/setup_android.sh
+
+      - name: Get dependencies
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: flutter pub get
+
+      - name: Generate launcher icons
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: dart run flutter_launcher_icons
+
+      - name: Analyze (informational, tidak menggagalkan build)
+        working-directory: ${{ steps.proj.outputs.dir }}
+        continue-on-error: true
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build release APK
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: flutter build apk --release
+
+      - name: Prepare APK file
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: cp build/app/outputs/flutter-apk/app-release.apk KyyWallet.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KyyWallet-APK
+          path: ${{ steps.proj.outputs.dir }}/KyyWallet.apk
+          if-no-files-found: error
