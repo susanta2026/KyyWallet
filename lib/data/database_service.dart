@@ -122,7 +122,7 @@ class DatabaseService {
   String _id() => DateTime.now().microsecondsSinceEpoch.toString();
   String _now() => DateTime.now().toIso8601String();
 
-  Future<List<Map<String, Object?>>> getWallets() async {
+  Future<List>> getWallets() async {
     final db = await database;
     return db.rawQuery('''
       SELECT w.*,
@@ -136,7 +136,7 @@ class DatabaseService {
     ''');
   }
 
-  Future<List<Map<String, Object?>>> getAllWallets() async {
+  Future<List>> getAllWallets() async {
     final db = await database;
     return db.query('wallets', orderBy: 'created_at DESC');
   }
@@ -171,7 +171,7 @@ class DatabaseService {
     await db.update('wallets', {'is_active': 0}, where: 'id=?', whereArgs: [id]);
   }
 
-  Future<List<Map<String, Object?>>> getCategories({String? type}) async {
+  Future<List>> getCategories({String? type}) async {
     final db = await database;
     if (type == null) {
       return db.query('categories', where: 'is_active=1', orderBy: 'name');
@@ -179,16 +179,22 @@ class DatabaseService {
     return db.query('categories', where: 'is_active=1 AND type=?', whereArgs: [type], orderBy: 'name');
   }
 
-  Future<int> addCategory({required String name, required String type, String icon = 'category'}) async {
+  Future<String> addCategory({required String name, required String type, String icon = 'category'}) async {
     final db = await database;
-    return db.insert('categories', {
-      'id': _id(), 'name': name.trim(), 'type': type, 'icon': icon,
+    final id = _id();
+    await db.insert('categories', {
+      'id': id,
+      'name': name.trim(),
+      'type': type,
+      'icon': icon,
       'color': type == 'income' ? '#159A76' : '#D85C65',
-      'is_default': 0, 'is_active': 1,
+      'is_default': 0,
+      'is_active': 1,
     });
+    return id;
   }
 
-  Future<List<Map<String, Object?>>> getTransactions({String? type, String? walletId, int? limit}) async {
+  Future<List>> getTransactions({String? type, String? walletId, int? limit}) async {
     final db = await database;
     final where = <String>[];
     final args = <Object?>[];
@@ -214,7 +220,24 @@ class DatabaseService {
     ''', args);
   }
 
-  Future<Map<String, Object?>?> getTransaction(String id) async {
+  Future<List>> getTransactionsInRange({required DateTime start, required DateTime end}) async {
+    final db = await database;
+    final startIso = DateTime(start.year, start.month, start.day).toIso8601String();
+    final endExclusiveIso = DateTime(end.year, end.month, end.day + 1).toIso8601String();
+    return db.rawQuery('''
+      SELECT t.*, c.name AS category_name, c.icon AS category_icon,
+        w.name AS wallet_name, sw.name AS source_wallet_name, dw.name AS destination_wallet_name
+      FROM transactions t
+      LEFT JOIN categories c ON c.id=t.category_id
+      LEFT JOIN wallets w ON w.id=t.wallet_id
+      LEFT JOIN wallets sw ON sw.id=t.source_wallet_id
+      LEFT JOIN wallets dw ON dw.id=t.destination_wallet_id
+      WHERE t.transaction_date>=? AND t.transaction_date<?
+      ORDER BY t.transaction_date DESC, t.created_at DESC
+    ''', [startIso, endExclusiveIso]);
+  }
+
+  Future?> getTransaction(String id) async {
     final rows = await getTransactions();
     for (final row in rows) {
       if (row['id'] == id) return row;
@@ -325,15 +348,22 @@ class DatabaseService {
     await db.delete('transactions', where: 'id=?', whereArgs: [id]);
   }
 
-  Future<Map<String, int>> getMonthSummary({DateTime? date}) async {
-    final db = await database;
+  Future> getMonthSummary({DateTime? date}) async {
     final now = date ?? DateTime.now();
-    final start = DateTime(now.year, now.month, 1).toIso8601String();
-    final end = DateTime(now.year, now.month + 1, 1).toIso8601String();
+    return getRangeSummary(
+      start: DateTime(now.year, now.month, 1),
+      end: DateTime(now.year, now.month + 1, 0),
+    );
+  }
+
+  Future> getRangeSummary({required DateTime start, required DateTime end}) async {
+    final db = await database;
+    final startIso = DateTime(start.year, start.month, start.day).toIso8601String();
+    final endExclusiveIso = DateTime(end.year, end.month, end.day + 1).toIso8601String();
     final rows = await db.rawQuery('''
       SELECT type, COALESCE(SUM(amount),0) AS total FROM transactions
       WHERE transaction_date>=? AND transaction_date<? AND type IN ('income','expense') GROUP BY type
-    ''', [start, end]);
+    ''', [startIso, endExclusiveIso]);
     var income = 0;
     var expense = 0;
     for (final row in rows) {
@@ -343,18 +373,25 @@ class DatabaseService {
     return {'income': income, 'expense': expense, 'net': income - expense};
   }
 
-  Future<List<Map<String, Object?>>> getExpenseByCategory({DateTime? date}) async {
-    final db = await database;
+  Future<List>> getExpenseByCategory({DateTime? date}) async {
     final now = date ?? DateTime.now();
-    final start = DateTime(now.year, now.month, 1).toIso8601String();
-    final end = DateTime(now.year, now.month + 1, 1).toIso8601String();
+    return getExpenseByCategoryRange(
+      start: DateTime(now.year, now.month, 1),
+      end: DateTime(now.year, now.month + 1, 0),
+    );
+  }
+
+  Future<List>> getExpenseByCategoryRange({required DateTime start, required DateTime end}) async {
+    final db = await database;
+    final startIso = DateTime(start.year, start.month, start.day).toIso8601String();
+    final endExclusiveIso = DateTime(end.year, end.month, end.day + 1).toIso8601String();
     return db.rawQuery('''
       SELECT c.id, c.name, c.icon, COALESCE(SUM(t.amount),0) AS total
       FROM categories c LEFT JOIN transactions t ON t.category_id=c.id AND t.type='expense'
         AND t.transaction_date>=? AND t.transaction_date<?
       WHERE c.type='expense' AND c.is_active=1
       GROUP BY c.id ORDER BY total DESC
-    ''', [start, end]);
+    ''', [startIso, endExclusiveIso]);
   }
 
   Future<int> addBudget({required String categoryId, required int amount, required String month}) async {
@@ -364,7 +401,7 @@ class DatabaseService {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<List<Map<String, Object?>>> getBudgets({String? month}) async {
+  Future<List>> getBudgets({String? month}) async {
     final db = await database;
     final targetMonth = month ?? '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}';
     return db.rawQuery('''
@@ -374,6 +411,44 @@ class DatabaseService {
       FROM budgets b LEFT JOIN categories c ON c.id=b.category_id
       WHERE b.month=? ORDER BY c.name
     ''', [targetMonth]);
+  }
+
+  Future<List>> getBudgetsForRange({
+    required String periodKey,
+    required DateTime start,
+    required DateTime end,
+  }) async {
+    final db = await database;
+    final startIso = DateTime(start.year, start.month, start.day).toIso8601String();
+    final endExclusiveIso = DateTime(end.year, end.month, end.day + 1).toIso8601String();
+    return db.rawQuery('''
+      SELECT b.*, c.name AS category_name, c.icon AS category_icon,
+        COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.type='expense'
+          AND t.category_id=b.category_id
+          AND t.transaction_date>=? AND t.transaction_date<?),0) AS spent
+      FROM budgets b LEFT JOIN categories c ON c.id=b.category_id
+      WHERE b.month=? ORDER BY c.name
+    ''', [startIso, endExclusiveIso, periodKey]);
+  }
+
+  Future<void> copyBudgetsIfEmpty({required String fromPeriodKey, required String toPeriodKey}) async {
+    if (fromPeriodKey == toPeriodKey) return;
+    final db = await database;
+    final existing = await db.query('budgets', where: 'month=?', whereArgs: [toPeriodKey], limit: 1);
+    if (existing.isNotEmpty) return;
+    final previous = await db.query('budgets', where: 'month=?', whereArgs: [fromPeriodKey]);
+    if (previous.isEmpty) return;
+    var seq = 0;
+    for (final row in previous) {
+      seq++;
+      await db.insert('budgets', {
+        'id': '${DateTime.now().microsecondsSinceEpoch}_$seq',
+        'category_id': row['category_id'],
+        'amount': row['amount'],
+        'month': toPeriodKey,
+        'created_at': _now(),
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
   }
 
   Future<void> deleteBudget(String id) async {
@@ -389,7 +464,7 @@ class DatabaseService {
     });
   }
 
-  Future<List<Map<String, Object?>>> getGoals() async {
+  Future<List>> getGoals() async {
     final db = await database;
     return db.query('savings_goals', orderBy: 'created_at DESC');
   }
@@ -404,7 +479,7 @@ class DatabaseService {
     await db.delete('savings_goals', where: 'id=?', whereArgs: [id]);
   }
 
-  Future<Map<String, dynamic>> exportBackup() async {
+  Future> exportBackup() async {
     final db = await database;
     final wallets = await db.query('wallets');
     final categories = await db.query('categories');
