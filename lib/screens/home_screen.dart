@@ -5,6 +5,7 @@ import '../core/app_theme.dart';
 import '../core/formatters.dart';
 import '../widgets/app_widgets.dart';
 import 'add_transaction_screen.dart';
+import 'wallets_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key, required this.controller, required this.onOpenActivity, required this.onOpenWallets, required this.onSettings});
