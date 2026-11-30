@@ -299,7 +299,14 @@ class AppController extends ChangeNotifier {
     transactions = await db.getTransactions(limit: 1000);
     categories = await db.getCategories();
     expenseCategories = await db.getCategories(type: 'expense');
-    summary = await db.getRangeSummary(start: budgetPeriodStart, end: budgetPeriodEnd);
+
+    final rangeSummary = await db.getRangeSummary(start: budgetPeriodStart, end: budgetPeriodEnd);
+    summary = {
+      'income': (rangeSummary['income'] as num?)?.toInt() ?? 0,
+      'expense': (rangeSummary['expense'] as num?)?.toInt() ?? 0,
+      'net': (rangeSummary['net'] as num?)?.toInt() ?? 0,
+    };
+
     budgets = await db.getBudgetsForRange(
       periodKey: budgetPeriodKey,
       start: budgetPeriodStart,
